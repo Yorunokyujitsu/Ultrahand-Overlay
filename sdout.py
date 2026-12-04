@@ -32,6 +32,7 @@
 ##################################################################################
 
 import os
+import re
 import shutil
 import zipfile
 import requests
@@ -101,13 +102,13 @@ def main():
         # Step 1: Create sdout folder structure
         print("Creating folder structure...")
         folders = [
+            "config/nx-ovlloader",
             "config/ultrahand",
             "config/ultrahand/downloads",
             "config/ultrahand/flags",
             "config/ultrahand/flags/notifications",
             "config/ultrahand/lang",
             "config/ultrahand/notifications",
-            "config/ultrahand/payloads",
             "config/ultrahand/sounds",
             "config/ultrahand/themes",
             "config/ultrahand/wallpapers",
@@ -136,24 +137,23 @@ def main():
             ovlloader_zip
         )
         extract_zip(ovlloader_zip, sdout_dir)
+
+        # Normalize toolbox.json indentation without changing its contents or line endings.
+        toolbox_path = sdout_dir / "atmosphere/contents/420000000007E51A/toolbox.json"
+        if toolbox_path.is_file():
+            content = toolbox_path.read_bytes()
+            normalized = re.sub(
+                rb"^[ \t]+",
+                lambda m: m.group().replace(b"    ", b"\t"),
+                content,
+                flags=re.MULTILINE
+            )
+            if normalized != content:
+                toolbox_path.write_bytes(normalized)
         
-        # Step 3: Download and process Ultrahand-Overlay
-        ultrahand_zip = Path(temp_dir) / "ultrahand-main.zip"
-        ultrahand_temp = Path(temp_dir) / "ultrahand_temp"
-        
-        download_file(
-            "https://github.com/ppkantorski/Ultrahand-Overlay/archive/refs/heads/main.zip",
-            ultrahand_zip
-        )
-        extract_zip(ultrahand_zip, ultrahand_temp)
-        
-        # Find the extracted folder (it will be Ultrahand-Overlay-main)
-        extracted_folders = [f for f in ultrahand_temp.iterdir() if f.is_dir()]
-        if not extracted_folders:
-            raise Exception("Could not find extracted Ultrahand folder")
-        
-        ultrahand_root = extracted_folders[0]
-        
+        # Step 3: Use the checked-out Ultrahand repository (personal in CI)
+        ultrahand_root = script_dir
+
         # Step 4: Copy lang files
         lang_source = ultrahand_root / "lang"
         lang_dest = sdout_dir / "config/ultrahand/lang"
@@ -164,14 +164,14 @@ def main():
                 shutil.copy2(json_file, lang_dest)
                 print(f"Copied {json_file.name}")
         
-        # Step 5: Copy ultrahand_updater.bin
-        payload_source = ultrahand_root / "payloads/ultrahand_updater.bin"
-        payload_dest = sdout_dir / "config/ultrahand/payloads"
+        # Step 5: Copy 6mb heap size binary
+        heap_source = ultrahand_root / "heap/heap_size.bin"
+        heap_dest = sdout_dir / "config/nx-ovlloader"
         
-        if payload_source.exists():
+        if heap_source.exists():
             print("Copying payload file...")
-            shutil.copy2(payload_source, payload_dest)
-            print(f"Copied ultrahand_updater.bin")
+            shutil.copy2(heap_source, heap_dest)
+            print(f"Copied heap_dest.bin")
         
         # Step 6: Copy theme files from the downloaded repository
         print("Copying theme files...")

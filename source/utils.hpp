@@ -96,7 +96,6 @@ std::string packageRootLayerColor;
  * - `ULTRAHAND_CONFIG_INI_PATH`: The full path to the Ultrahand settings configuration file.
  * - `PACKAGE_PATH`: The base directory for packages ("sdmc:/switch/.packages/").
  * - `OVERLAY_PATH`: The base directory for overlays ("sdmc:/switch/.overlays/").
- * - `TESLA_CONFIG_INI_PATH`: The full path to the Tesla settings configuration file.
  *
  * These paths are used within the Ultrahand-Overlay project to manage configuration files
  * and directories.
@@ -920,45 +919,25 @@ static std::string resolveWildcardFromKnownPath(
 
 
 /**
- * @brief Synchronize Tesla and Ultrahand key combos.
+ * @brief Check the Ultrahand key combo and refresh settings if needed.
  *
- * This function synchronizes key combos between Tesla and Ultrahand settings.
- * - If Tesla has a combo and Ultrahand doesn't: copy Tesla → Ultrahand
- * - If Ultrahand has a combo and Tesla doesn't or differs: copy Ultrahand → Tesla
- * - If neither has a combo: do nothing
- * 
- * @return true if neither config has a combo, false otherwise
+ * @return true if no Ultrahand key combo is configured, false otherwise.
  */
-// settingsStale: false when the caller has confirmed config.ini's [ultrahand] section is
-// exactly what the last parseOverlaySettings() applied and nothing was written to it since;
-// the closing re-parse is then skipped unless this function itself writes the Ultrahand
-// combo. *skippedReparse (optional) tells the caller when that happened.
-// knownUltrahandCombo (optional): the caller's just-read [ultrahand] key_combo, saving
-// another read of config.ini. A missing file reads as "".
-bool copyTeslaKeyComboToUltrahand(bool settingsStale = true, bool* skippedReparse = nullptr,
-                                  const std::string* knownUltrahandCombo = nullptr) {
+// settingsStale: false when config.ini's [ultrahand] section matches the last
+// parseOverlaySettings() and has not changed; the re-parse is then skipped.
+// skippedReparse (optional): tells the caller whether the re-parse was skipped.
+// knownUltrahandCombo (optional): the caller's just-read [ultrahand] key_combo,
+// saving another read of config.ini. A missing file reads as "".
+bool checkUltrahandKeyCombo(bool settingsStale = true, bool* skippedReparse = nullptr,
+                            const std::string* knownUltrahandCombo = nullptr) {
     if (skippedReparse) *skippedReparse = false;
-    // Check for Tesla key combo
-    const std::string teslaKeyCombo = parseValueFromIniSection(TESLA_CONFIG_INI_PATH, TESLA_STR, KEY_COMBO_STR);
-    const bool hasTeslaKeyCombo = !teslaKeyCombo.empty();
     
     // Check for Ultrahand key combo
     const std::string ultrahandKeyCombo = knownUltrahandCombo ? *knownUltrahandCombo :
         parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, KEY_COMBO_STR);
-    const bool hasUltrahandKeyCombo = !ultrahandKeyCombo.empty();
     
-    // Apply sync logic
-    if (hasTeslaKeyCombo && !hasUltrahandKeyCombo) {
-        // Tesla has combo, Ultrahand doesn't → copy Tesla to Ultrahand
-        setIniFileValue(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, KEY_COMBO_STR, teslaKeyCombo);
-        settingsStale = true;   // the [ultrahand] section just changed
-    } else if (hasUltrahandKeyCombo && (!hasTeslaKeyCombo || teslaKeyCombo != ultrahandKeyCombo)) {
-        // Ultrahand has combo and (Tesla doesn't OR they differ) → copy Ultrahand to Tesla
-        setIniFileValue(TESLA_CONFIG_INI_PATH, TESLA_STR, KEY_COMBO_STR, ultrahandKeyCombo);
-    }
-    
-    // Return true if neither has a combo
-    if (!hasTeslaKeyCombo && !hasUltrahandKeyCombo) {
+    // Return true if Ultrahand has no combo
+    if (ultrahandKeyCombo.empty()) {
         return true;
     }
     
@@ -1683,20 +1662,20 @@ void addTable(
 
 
 void addHelpInfo(tsl::elm::List* list) {
-    addHeader(list, USER_GUIDE);
+    auto* header = new tsl::elm::CategoryHeader(USER_GUIDE);
+    header->setValue(" " + KEYMAP_INFO, tsl::sectionTextColor);
+    list->addItem(header);
 
     std::vector<std::string> sectionLines = {
-        SETTINGS_MENU,
-        SCRIPT_OVERLAY,
-        STAR_FAVORITE,
-        APP_SETTINGS
+        "- " + KEY_MOVE + ":" + SECGAP_1 + " │    ",
+        "- " + SETTINGS + ":" + SECGAP_2 + "",
+        "- " + KEY_SELECT + ":" + SECGAP_3 + "",
     };
 
     std::vector<std::string> infoLines = {
-        "\uE0B5 (" + ON_MAIN_MENU + ")",
-        "\uE0B6 (" + ON_A_COMMAND + ")",
-        "\uE0E2 (" + ON_OVERLAY_PACKAGE + ")",
-        "\uE0E3 (" + ON_OVERLAY_PACKAGE + ")"
+        INFOGAP + "- " + KEY_MENU + ":" + KEYGAP_1 + "",
+        INFOGAP + "- " + STAR_FAVORITE + ":" + KEYGAP_2 + "",
+        INFOGAP + "- " + CANCEL + ":" + KEYGAP_3 + "",
     };
 
     size_t maxInfoWidth = 0;
@@ -1706,7 +1685,7 @@ void addHelpInfo(tsl::elm::List* list) {
     std::vector<std::vector<std::string>> dummyTableData;
     drawTable(list, dummyTableData, sectionLines, infoLines,
         static_cast<size_t>(tsl::cfg::FramebufferWidth) - 90 - maxInfoWidth,
-        20, 9+2, 4);
+        20, 9+2, 4, "info", "info", "info");
 }
 
 
@@ -4224,14 +4203,14 @@ void handleMakeDirCommand(const std::vector<std::string>& cmd, const std::string
     }
 }
 
-// If destPath exactly matches a PROTECTED_FILES entry, redirects it to destPath + ".ultra"
+// If destPath exactly matches a PROTECTED_FILES entry, redirects it to destPath + ".update"
 // BEFORE the operation so the live file is never touched.
 // For directory destinations (unzip, dir copy), renames any protected file that landed
 // at its exact path after the operation.
 static inline void redirectIfProtected(std::string& destPath) {
     for (const std::string& file : PROTECTED_FILES) {
         if (destPath == file) {
-            destPath += ".ultra";
+            destPath += ".update";
             return;
         }
     }
@@ -4241,7 +4220,7 @@ static inline void stageProtectedFromDir(const std::string& destPath) {
     if (destPath.empty() || destPath.back() != '/') return;
     for (const std::string& file : PROTECTED_FILES) {
         if (file.compare(0, destPath.size(), destPath) == 0 && isFile(file)) {
-            rename(file.c_str(), (file + ".ultra").c_str());
+            rename(file.c_str(), (file + ".update").c_str());
         }
     }
 }
@@ -5588,18 +5567,14 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
 
                 bool launchUpdaterPayload = false;
                 for (const std::string& file : PROTECTED_FILES) {
-                    if (isFile(file + ".ultra")) {
+                    if (isFile(file + ".update")) {
                         launchUpdaterPayload = true;
                         break;
                     }
                 }
                 
                 if (launchUpdaterPayload) {
-                    const std::string rebootOption = PAYLOADS_PATH + "ultrahand_updater.bin";
-                    if (!isFile(rebootOption)) {
-                        downloadFile(UPDATER_PAYLOAD_URL, PAYLOADS_PATH, false, true);
-                        downloadPercentage.store(-1, std::memory_order_release);
-                    }
+                    const std::string rebootOption = "bootloader/sys/module";
                     if (isFile(rebootOption)) {
                         rebootToPayloadFile(rebootOption, true);
                     } else {
