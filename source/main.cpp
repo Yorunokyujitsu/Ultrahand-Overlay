@@ -1135,14 +1135,14 @@ private:
     void addHoldItem(tsl::elm::List* list, const std::string& title, u8 action, bool isMini = true) {
         auto* item = new tsl::elm::ListItem(title, "", isMini);
         item->enableTouchHolding();
-        item->setValue(HOLD_A_SYMBOL, true);
+        item->setValue(HOLD_A_SYMBOL + HOLD_PRESS, true);
         item->setClickListener([this, item, action](uint64_t keys) {
             if ((keys & KEY_A) && !(keys & ~KEY_A & ALL_KEYS_MASK)) {
                 if (!isHolding) {
                     isHolding = true;
                     m_holdAction = action;
                     runningInterpreter.store(true, release);
-                    lastSelectedListItemFooter = HOLD_A_SYMBOL;   // not a ✓ still showing
+                    lastSelectedListItemFooter = HOLD_A_SYMBOL + HOLD_PRESS;   // not a ✓ still showing
                     item->setValue(INPROGRESS_SYMBOL);
                     lastSelectedListItem = item;
 
@@ -1253,7 +1253,7 @@ private:
         if (m_holdAction >= kHoldDotClean) {
             const bool dotClean = (m_holdAction == kHoldDotClean);
             if (lastSelectedListItem) {
-                armResultFooterRestore(lastSelectedListItem, HOLD_A_SYMBOL, true);   // ✓, then the hold symbol
+                armResultFooterRestore(lastSelectedListItem, HOLD_A_SYMBOL + HOLD_PRESS, true);   // ✓, then the hold symbol
                 lastSelectedListItem->setValue(INPROGRESS_SYMBOL);
             }
             executeInterpreterCommands({{dotClean ? "dot-clean" : "ntp-sync", dotClean ? "/" : "pool.ntp.org"}}, "", "");
@@ -1272,7 +1272,7 @@ private:
             runningInterpreter.store(false, std::memory_order_release);
             displayPercentage.store(0, std::memory_order_release);
             if (lastSelectedListItem) {
-                armResultFooterRestore(lastSelectedListItem, HOLD_A_SYMBOL, true);   // ✓, then the hold symbol
+                armResultFooterRestore(lastSelectedListItem, HOLD_A_SYMBOL + HOLD_PRESS, true);   // ✓, then the hold symbol
                 lastSelectedListItem->setValue(CHECKMARK_SYMBOL);
                 scheduleResultFooterRestore(lastSelectedListItem, CHECKMARK_SYMBOL);
                 lastSelectedListItem = nullptr;
@@ -1368,9 +1368,6 @@ private:
                     setUltrahandConfig(iniKey, item);
                     
                     if (isComboMenu) {
-                        // Also set it in tesla config
-                        setIniFileValue(TESLA_CONFIG_INI_PATH, TESLA_STR, iniKey, item);
-
                         // Remove this key combo from any overlays using it (both key_combo and mode_combos)
                         removeKeyComboFromOthers(item, "");
                             
@@ -1916,7 +1913,7 @@ public:
             
             // Apply defaults and processing
             trim(keyCombo);
-            defaultLang = defaultLang.empty() ? "en" : defaultLang;
+            defaultLang = defaultLang.empty() ? "ko" : defaultLang;
             keyCombo = keyCombo.empty() ? defaultCombos[0] : keyCombo;
             convertComboToUnicode(keyCombo);
             currentTheme = (currentTheme.empty() || currentTheme == DEFAULT_STR) ? DEFAULT : currentTheme;
@@ -1972,7 +1969,7 @@ public:
                 const std::string defaultLangMode = langCode;
                 langFile = LANG_PATH + defaultLangMode + ".json";
                 const bool haveLangFile = isFile(langFile);   // (once: the click listener needs it too)
-                if (defaultLangMode != "en" && !haveLangFile)  {index++; continue;}
+                if (defaultLangMode != "ko" && !haveLangFile)  {index++; continue;}
 
                 tsl::elm::ListItem* listItem = new tsl::elm::ListItem(*defaultLanguagesRepresentation[index]);
                 listItem->setRadioLabelSelector();
@@ -2009,7 +2006,7 @@ public:
                         listTranslationsRead = false;
                         reloadMenu = reloadMenu2 = true;
                         parseLanguage(langFile);
-                        if (skipLang && defaultLangMode == "en") reinitializeLangVars();
+                        if (skipLang && defaultLangMode == "ko") reinitializeLangVars();
                         // Keep the scroll position across the swapTo below (keyed on the item's
                         // name in the new language, which the rebuilt list jumps to)
                         tsl::elm::setJumpOffsetHint(*label, tsl::elm::s_lastListOffset);
@@ -2106,7 +2103,7 @@ public:
             
             // Version info formatting - stack allocated, optimal size
             char versionString[32];
-            snprintf(versionString, sizeof(versionString), "HOS %sAMS %s", 
+            snprintf(versionString, sizeof(versionString), "HOS %s│Atmosphère %s", 
                      hosVersion, amsVersion);
             
             addHeader(list, DEVICE_INFO);
@@ -2115,14 +2112,14 @@ public:
             setsysGetProductModel(&model);
             
             // Switch is optimal for enum - generates jump table on ARMv8-A
-            const char* modelRev;
+            std::string modelRev;
             switch (model) {
-                case SetSysProductModel_Iowa: modelRev = "IowaTegra X1+ (Mariko)"; break;
-                case SetSysProductModel_Hoag: modelRev = "HoagTegra X1+ (Mariko)"; break;
-                case SetSysProductModel_Calcio: modelRev = "CalcioTegra X1+ (Mariko)"; break;
-                case SetSysProductModel_Aula: modelRev = "AulaTegra X1+ (Mariko)"; break;
-                case SetSysProductModel_Nx: modelRev = "IcosaTegra X1 (Erista)"; break;
-                case SetSysProductModel_Copper: modelRev = "CopperTegra X1 (Erista)"; break;
+                case SetSysProductModel_Iowa: modelRev = "Tegra X1+ (Mariko)│Iowa (" + NEW_DEVICE + ")"; break;
+                case SetSysProductModel_Hoag: modelRev = "Tegra X1+ (Mariko)│Hoag (Lite)"; break;
+                case SetSysProductModel_Calcio: modelRev = "Tegra X1+ (Mariko)│Calcio"; break;
+                case SetSysProductModel_Aula: modelRev = "Tegra X1+ (Mariko)│Aula (OLED)"; break;
+                case SetSysProductModel_Nx: modelRev = "Tegra X1 (Erista)│Icosa (" + OLD_DEVICE + ")"; break;
+                case SetSysProductModel_Copper: modelRev = "Tegra X1 (Erista)│Copper"; break;
                 default: modelRev = UNAVAILABLE_SELECTION.c_str(); break;
             }
             
@@ -2130,10 +2127,13 @@ public:
             std::vector<std::vector<std::string>> tableData;
             tableData.reserve(7); // Max size needed is 7 rows
             
-            // hekate's version as read at start-up (unpackDeviceInfo; "unavailable" if none)
+            // Apply the version display setting without changing the stored Hekate version.
+            const std::string hekateStr = hekateVersion.empty() ? UNAVAILABLE_SELECTION :
+                (cleanVersionLabels && hekateVersion.front() == 'v' ? cleanVersionLabel(hekateVersion) : hekateVersion);
+
             tableData = {
                 {FIRMWARE, versionString},
-                {"└ hekate", hekateVersion},
+                {BOOTLOADER, "Hekate " + hekateStr},
                 {LOCAL_IP, getLocalIpAddress()}
             };
             addTable(list, tableData, "", 164, 20, 28, 4);
@@ -2145,15 +2145,15 @@ public:
                 {MEMORY, memorySize},
                 {"└ " + VENDOR, memoryVendor},
                 {"└ " + MODEL, memoryModel},
-                {STORAGE, usingEmunand ? "emuMMC" : "sysMMC"},
-                {"└ eMMC ", getStorageInfo("emmc")},
+                {STORAGE, usingEmunand ? "emuMMC" : "eMMC"},
+                {"└ NAND ", getStorageInfo("emmc")},
                 {"└ SD Card", getStorageInfo("sdmc")}
             };
             addTable(list, tableData, "", 164, 20, 28, 4);
             
             // CPU, GPU, and SOC info
             tableData.clear();
-            tableData = {{"", "CPU      GPU      SOC"}};
+            tableData = {{"", "CPU      GPU      SoC "}};
             addTable(list, tableData, "", 163, 9, 2, 0, DEFAULT_STR, "section", "section", RIGHT_STR, true);
             
             tableData.clear();
@@ -2183,7 +2183,7 @@ public:
             
             char ramString[24];
             const float freeRamMB = static_cast<float>(RAM_Total_system_u - RAM_Used_system_u) / (1024.0f * 1024.0f);
-            snprintf(ramString, sizeof(ramString), "%.2f MB %s", freeRamMB, FREE.c_str());
+            snprintf(ramString, sizeof(ramString), "%s: %.2f MB", FREE.c_str(), freeRamMB);
             
             const char* ramColor = freeRamMB >= 9.0f ? "healthy_ram" : (freeRamMB >= 5.0f ? "neutral_ram" : "bad_ram");
             
@@ -2740,7 +2740,7 @@ public:
             const auto ultrahandSection = getKeyValuePairsFromSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME);
 
             static const ToggleRow kNotifications[] = {
-                { &SILENCE_NOTIFICATIONS, &silenceNotifications,    "silence_notifications",        false, 0 },
+                { &SILENCE_NOTIFICATIONS, &silenceNotifications,    "silence_notifications",        true,  0 },
                 { &STARTUP_NOTIFICATION,  &useStartupNotification,  "startup_notification",         true,  0 },
                 { &API_NOTIFICATIONS,     &useNotifications,        "notifications",                true,  0 },
                 { &API_TOGGLE_HOTKEY,     &useNotificationsHotkey,  "notifications_hotkey",         true,  0 },
@@ -2795,8 +2795,8 @@ public:
                 };
                 
                 std::vector<std::string> infoLines = {
-                    "\uE0B6 ("+CLICK+")\uE058 ("+TAP+")",
-                    "\uE0B6 ("+HOLD_FOR_4S+")",
+                    "\uE0F2 ("+CLICK+")\uE058 ("+TAP+")",
+                    "\uE0F2 ("+HOLD_FOR_4S+")",
                 };
                 
                 size_t maxInfoWidth = 0;
@@ -2836,7 +2836,10 @@ public:
             //useLaunchRecall = getBoolValue("launch_recall", true); // TRUE_STR default
             //createToggleListItem(list, LAUNCH_RECALL, useLaunchRecall, "launch_recall");
 
-            std::vector<std::string> holdLabels = {"0.5s", "1.0s", "1.5s", "2.0s", "2.5s", "3.0s", "3.5s", "4.0s", "4.5s", "5.0s"};
+            std::vector<std::string> holdLabels = {"0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0", "4.5", "5.0"};
+            for (auto& label : holdLabels)
+                label += HOLD_SEC;
+
             auto* holdDurationTrackbar = new tsl::elm::NamedStepTrackBarV2(
                 HOLD_DURATION,
                 "",
@@ -2870,7 +2873,7 @@ public:
                 { &ROOT_PACKAGE_FIRST, &useRootPackageFirst, "root_package_first", false, kReloadMenu | kReloadMenu2 },
                 { &PAGE_SWAP,     &usePageSwap,  "page_swap",     false, kReloadMenu },
                 { &SINGLE_PAGE,   &useSinglePage, "single_page",  false, kReloadMenu | kReloadMenu2 },
-                { &SHOW_HIDDEN,   &hideHidden,   "hide_hidden",   false, kInvert | kReloadMenu },
+                { &SHOW_HIDDEN,   &hideHidden,   "hide_hidden",   true,  kInvert | kReloadMenu },
                 { &SHOW_DELETE,   &hideDelete,   "hide_delete",   false, kInvert },
             };
             static const ToggleRow kUnsupported[] = {
@@ -2919,7 +2922,7 @@ public:
 
             static const ToggleRow kTheme[] = {
                 { &UNIFORM_LOGO,         &useUniformLogo,        "uniform_logo",    false, 0 },
-                { &DYNAMIC_LOGO,         &useDynamicLogo,        "dynamic_logo",    false, 0 },
+                { &DYNAMIC_LOGO,         &useDynamicLogo,        "dynamic_logo",    true,  0 },
                 { &DYNAMIC_TABLES,       &useDynamicTableColors, "dynamic_tables",  true,  0 },
                 { &TEXT_BORDER,          &useTextBorder,         "text_border",     true,  0 },
                 { &BOTTOM_LINE,          &useBottomLine,         "bottom_line",     false, 0 },
@@ -2931,7 +2934,7 @@ public:
                 { &SWITCH_2_STYLE,       &useSwitch2Style,       "switch_2_style",  true,  0 },
             };
             static const ToggleRow kLabelColors[] = {
-                { &IN_PACKAGE_TITLES,     &useInPackageTitles,      "in_package_titles",     false, kReloadMenu },
+                { &IN_PACKAGE_TITLES,     &useInPackageTitles,      "in_package_titles",     true,  kReloadMenu },
                 { &LIBULTRAHAND_TITLES,   &useLibultrahandTitles,   "libultrahand_titles",   false, kReloadMenu },
                 { &LIBULTRAHAND_VERSIONS, &useLibultrahandVersions, "libultrahand_versions", true,  kReloadMenu },
                 { &PACKAGE_TITLES,        &usePackageTitles,        "package_titles",        false, kReloadMenu },
@@ -2945,8 +2948,8 @@ public:
             static const ToggleRow kVersions[] = {
                 { &ULTRAHAND_VERSION, &useUltrahandVersion, "ultrahand_version",     false, 0 },
                 { &OVERLAY_VERSIONS,  &hideOverlayVersions, "hide_overlay_versions", false, kInvert | kReloadMenu },
-                { &PACKAGE_VERSIONS,  &hidePackageVersions, "hide_package_versions", false, kInvert | kReloadMenu },
-                { &CLEAN_VERSIONS,    &cleanVersionLabels,  "clean_version_labels",  false, kReloadMenu | kReloadMenu2 },
+                { &PACKAGE_VERSIONS,  &hidePackageVersions, "hide_package_versions", true,  kInvert | kReloadMenu },
+                { &CLEAN_VERSIONS,    &cleanVersionLabels,  "clean_version_labels",  true,  kReloadMenu | kReloadMenu2 },
             };
             addHeader(list, VERSION_SETTINGS);
             addToggleRows(list, &ultrahandSection, kVersions);
@@ -3381,7 +3384,7 @@ public:
         addGap(list, 12);
 
         auto* deleteListItem = new tsl::elm::ListItem(isOverlay ? DELETE_OVERLAY : DELETE_PACKAGE);
-        deleteListItem->setValue(HOLD_A_SYMBOL, true);
+        deleteListItem->setValue(HOLD_A_SYMBOL + HOLD_PRESS, true);
         
         deleteListItem->setClickListener([this, deleteListItem](uint64_t keys) -> bool {
             if (runningInterpreter.load(std::memory_order_acquire))
@@ -6001,6 +6004,72 @@ bool drawCommandsMenu(
     updateGeneralPlaceholders();
 
     std::vector<std::pair<std::string, std::vector<std::vector<std::string>>>> options = loadOptionsFromIni(packageIniPath);
+    // Filter the individual ASAP L4T boot entries at menu creation.
+    if (packagePath == PACKAGE_PATH && isFile("sdmc:/atmosphere/config/version.inc")) {
+        const auto hasLauncher = [](const std::string& path, const std::string& name) {
+            if (!isFile(path))
+                return false;
+            const auto values = getKeyValuePairsFromSection(path, name);
+            const auto l4t = values.find("l4t");
+            const auto id = values.find("id");
+            if (l4t == values.end() || l4t->second != "1" || id == values.end())
+                return false;
+            if (name == "Android") return id->second == "SWANDR";
+            if (name == "Lakka") return id->second == "SWR-LAK";
+            return id->second == "SWR-UBU" || id->second == "SWR-JAM" || id->second == "SWR-NOB";
+        };
+
+        for (size_t i = 0; i < options.size(); ++i) {
+            if (options[i].first != "l4t info")
+                continue;
+
+            size_t end = i + 1;
+            while (end < options.size()) {
+                const auto& name = options[end].first;
+                if (name != "ANDROID" && name != "LAKKA" && name != "UBUNTU")
+                    break;
+                ++end;
+            }
+            if (end == i + 1)
+                continue;
+
+            size_t j = i + 1;
+            while (j < end) {
+                const auto& name = options[j].first;
+                const std::string os = name == "ANDROID" ? "Android" :
+                                       name == "LAKKA" ? "Lakka" : "Ubuntu";
+                const std::string filename = name == "ANDROID" ? "android.ini" :
+                                             name == "LAKKA" ? "lakka.ini" : "ubuntu.ini";
+                if (!hasLauncher("sdmc:/bootloader/ini/" + filename, os)) {
+                    options.erase(options.begin() + j);
+                    --end;
+                } else {
+                    ++j;
+                }
+            }
+            if (end == i + 1) {
+                // No registered L4T entry: remove the explanation and its spacer.
+                const size_t first = i > 0 && options[i - 1].first == "blank" ? i - 1 : i;
+                options.erase(options.begin() + first, options.begin() + end);
+
+            }
+
+            // Normalize the ASAP reboot spacers, including existing package.ini files.
+            const bool hasL4t = end != i + 1;
+            const size_t limit = hasL4t ? i + 1 : options.size();
+            for (size_t k = 1; k < limit; ++k) {
+                const auto& name = options[k].first;
+                if ((name != "reboot info" && name != "hekate info" && name != "l4t info") ||
+                    options[k - 1].first != "blank")
+                    continue;
+                for (auto& command : options[k - 1].second) {
+                    if (!command.empty() && (command[0] == ";gap=28" || command[0] == ";gap=25" || command[0] == ";gap=19"))
+                        command[0] = hasL4t ? ";gap=19" : ";gap=40";
+                }
+            }
+            break;
+        }
+    }
 #if USING_LIVE_LOGGING_DIRECTIVE
     const u64 tMenu1 = armGetSystemTick();
     const size_t optionCount = options.size();
@@ -6772,6 +6841,35 @@ bool drawCommandsMenu(
                         addDummyListItem(list);
                     }
 
+                    if (packagePath == PACKAGE_PATH && isFile("sdmc:/atmosphere/config/version.inc")) {
+                        if (originalOptionName == "emummc info" &&
+                            (!isDirectory("sdmc:/emuMMC") || !isFile("sdmc:/emuMMC/emummc.ini"))) {
+                            tableData = {{"EMUMMC_NOT_FOUND", ""}};
+                        }
+
+                        // Resolve ASAP description keys using the currently selected language.
+                        for (auto& row : tableData) {
+                            if (row.size() != 2)
+                                continue;
+                            if (originalOptionName == "volume" && row[0] == "Volume+" && row[1] == " VOLUME_INFO")
+                                row[1] = " " + VOLUME_INFO;
+                            else if (originalOptionName == "launcher" && row[0] == "Launcher+" && row[1] == " LAUNCHER_INFO")
+                                row[1] = " " + LAUNCHER_INFO;
+                            else if (row[1].empty()) {
+                                if (originalOptionName == "emummc info" && row[0] == "EMUMMC_INFO")
+                                    row[0] = EMUMMC_INFO;
+                                else if (originalOptionName == "emummc info" && row[0] == "EMUMMC_NOT_FOUND")
+                                    row[0] = EMUMMC_NOT_FOUND;
+                                else if (originalOptionName == "reboot info" && row[0] == "REBOOT_INFO")
+                                    row[0] = REBOOT_INFO;
+                                else if (originalOptionName == "hekate info" && row[0] == "HEKATE_INFO")
+                                    row[0] = HEKATE_INFO;
+                                else if (originalOptionName == "l4t info" && row[0] == "L4T_INFO")
+                                    row[0] = L4T_INFO;
+                            }
+                        }
+                    }
+
                     addTable(list, tableData, packagePath, tableColumnOffset, tableStartGap, tableEndGap, tableSpacing,
                         tableSectionTextColor, tableInfoTextColor, tableInfoTextColor, tableAlignment, hideTableBackground, useHeaderIndent, isPolling, isScrollableTable, tableWrappingMode, useWrappingIndent, tableBgColor, tableDrawBorder);
                     tableData.clear();
@@ -7210,6 +7308,16 @@ bool drawCommandsMenu(
                         }
                         
 
+                        if (packagePath == PACKAGE_PATH && originalOptionName == "EMUMMC" &&
+                            (!isDirectory("sdmc:/emuMMC") || !isFile("sdmc:/emuMMC/emummc.ini"))) {
+                            toggleListItem->setState(false);
+                            toggleListItem->isLocked = true;
+                            onlyTables = false;
+                            applyItemColors(toggleListItem);
+                            list->addItem(toggleListItem);
+                            continue;
+                        }
+
                         toggleListItem->setState(toggleStateOn);
 
                         if (isHold) {
@@ -7482,7 +7590,7 @@ public:
 
         auto* rootFrame = new tsl::elm::OverlayFrame(
            (!packageHeader.title.empty()) ? packageHeader.title : (!packageRootLayerTitle.empty() ? packageRootLayerTitle : getNameFromPath(packagePath)),
-           ((!pageHeader.empty() && packageHeader.show_version != TRUE_STR) ? pageHeader: (packageHeader.version != "" ? (!packageRootLayerVersion.empty() ? packageRootLayerVersion : packageHeader.version) + " "+DIVIDER_SYMBOL+" Ultrahand Package" : "Ultrahand Package")),
+           packageHeader.version != "" ? packageHeader.override + " : " + (!packageRootLayerVersion.empty() ? packageRootLayerVersion : packageHeader.version) : packageHeader.override + "　",
            noClickableItems,
            "",
            packageHeader.color,
@@ -8712,21 +8820,43 @@ public:
 
             FILE* packageFileOut = fopen((PACKAGE_PATH + PACKAGE_FILENAME).c_str(), "w");
             if (packageFileOut) {
-                // Names with icons in front ("\uE040  Shutdown") are still translated: applyLangReplacements
-                // matches past them. Only written when there is no package.ini; updating removes one left
-                // exactly as a release from 2.2.0 to 2.6.4 wrote it (update.ini, by its CRC32), so this
-                // replaces it.
-                constexpr const char packageContent[] =
-                    "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
-                    "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
-                    "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
-                    "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
-                    "[gap]\n;mode=table\n;background=false\n;gap=20\n"
-                    "[  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
-                    "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
-                    "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
-                    "[Airplane Mode]\n;mode=toggle\n;toggle_state_condition=matching_val {airplane_state} on\non:\nairplane on\noff:\nairplane off\n";
-                fwrite(packageContent, sizeof(packageContent) - 1, 1, packageFileOut);
+                if (isFile("sdmc:/atmosphere/config/version.inc")) {
+                    constexpr const char packageContent[] =
+                        "[@]\n[blank]\n;mode=table\n;background=false\n;gap=30\n\n"
+                        "[volume]\n;mode=table\n;background=false\n;header_indent=true\n;section_text_color=header\n;info_text_color=section\n'Volume+' = ' VOLUME_INFO'\n\n"
+                        "[Volume]\n;mode=trackbar\n;device_state=both\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
+                        "[blank]\n;mode=table\n;background=false\n;gap=30\n\n"
+                        "[launcher]\n;mode=table\n;background=false\n;header_indent=true\n;section_text_color=header\n;info_text_color=section\n'Launcher+' = ' LAUNCHER_INFO'\n\n"
+                        "[*Reboot To]\n[emummc info]\n;mode=table\n;gap=25\n;alignment=section_center\n;section_text_color=info\n;wrapping_mode=auto\n'EMUMMC_INFO' = ''\n\n"
+                        "[EMUMMC]\n;mode=toggle\n;mini=true\n;toggle_state_condition=matching_ini_val /emuMMC/emummc.ini emummc enabled 1\non:\nset-ini-val /emuMMC/emummc.ini emummc enabled 1\nrefresh-to EMUMMC\noff:\nset-ini-val /emuMMC/emummc.ini emummc enabled 0\nrefresh-to EMUMMC\n\n"
+                        "[blank]\n;mode=table\n;background=false\n;gap=19\n\n"
+                        "[reboot info]\n;mode=table\n;gap=25\n;alignment=section_center\n;section_text_color=info\n;wrapping_mode=auto\n'REBOOT_INFO' = ''\n\n"
+                        "[CFWBOOT_EMU]\n;mini=true\n;visibility_condition=matching_ini_val /emuMMC/emummc.ini emummc enabled 1\nreboot ini CFW\n"
+                        "[CFWBOOT_SYS]\n;mini=true\n;visibility_condition=!matching_ini_val /emuMMC/emummc.ini emummc enabled 1\nreboot ini CFW\n"
+                        "[OFWBOOT]\n;mini=true\nreboot ini Stock\n"
+                        "[Shutdown]\n;mini=true\nshutdown\n\n"
+                        "[blank]\n;mode=table\n;background=false\n;gap=19\n\n"
+                        "[hekate info]\n;mode=table\n;gap=25\n;alignment=section_center\n;section_text_color=info\n;wrapping_mode=auto\n'HEKATE_INFO' = ''\n\n"
+                        "[HEKATEHOME]\n;mini=true\nreboot HEKATE\n[Hekate (UMS)]\n;mini=true\nreboot UMS\n\n"
+                        "[blank]\n;mode=table\n;background=false\n;gap=19\n\n"
+                        "[l4t info]\n;mode=table\n;gap=25\n;alignment=section_center\n;section_text_color=info\n;wrapping_mode=auto\n'L4T_INFO' = ''\n\n"
+                        "[ANDROID]\n;mini=true\nreboot ini Android\n"
+                        "[LAKKA]\n;mini=true\nreboot ini Lakka\n"
+                        "[UBUNTU]\n;mini=true\nreboot ini Ubuntu\n";
+                    fwrite(packageContent, sizeof(packageContent) - 1, 1, packageFileOut);
+                } else {
+                    constexpr const char packageContent[] =
+                        "[Controls]\n[  Sleep Mode]\nhibernate\nexit\n\n"
+                        "[  Shutdown - ]\n;hold=true\nshutdown\n\n"
+                        "[*  Reboot To]\n[*Boot Entry]\nini_file_source /bootloader/hekate_ipl.ini\nfilter config\nreboot boot '{ini_file_source(*)}'\n"
+                        "[*INI Entry]\nini_file_source /bootloader/ini/*.ini\nfilter config\nreboot ini '{ini_file_source(*)}'\n"
+                        "[gap]\n;mode=table\n;background=false\n;gap=20\n"
+                        "[  hekate]\nreboot HEKATE\n[  hekate UMS]\nreboot UMS\n[  Reboot]\nreboot\n\n"
+                        "[Controls]\n[Brightness]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={BRIGHTNESS}\n;show_label=false\n;on_every_tick=true\n;value={backlight}\nbacklight {value}\n\n"
+                        "[Volume]\n;mode=trackbar\n;device_state=handheld\n;units=%\n;icon={VOLUME}\n;show_label=false\n;on_every_tick=true\n;value={volume}\nvolume {value}\n\n"
+                        "[Airplane Mode]\n;mode=toggle\n;toggle_state_condition=matching_val {airplane_state} on\non:\nairplane on\noff:\nairplane off\n";
+                    fwrite(packageContent, sizeof(packageContent) - 1, 1, packageFileOut);
+                }
                 fclose(packageFileOut);
             }
         }
@@ -9336,7 +9466,7 @@ void initializeSettingsAndDirectories() {
     auto& sec = iniData[ULTRAHAND_PROJECT_NAME];
 
     // Same section as the startup parseOverlaySettings() applied? (Checked before any
-    // default is added below.) If so, the closing re-parse in copyTeslaKeyComboToUltrahand()
+    // default is added below.) If so, the closing re-parse in checkUltrahandKeyCombo()
     // would only reload config.ini, the language and the theme again, so it is skipped.
     const bool sameAsParsed = tsl::impl::s_parsedSettingsHash != 0 &&
                               tsl::impl::hashSettingsSection(sec) == tsl::impl::s_parsedSettingsHash;
@@ -9354,11 +9484,11 @@ void initializeSettingsAndDirectories() {
     };
 
     // Shared keys (variables set by parseOverlaySettings — INI write-back only)
-    ensureDefault("dynamic_logo",             FALSE_STR);
+    ensureDefault("dynamic_logo",             TRUE_STR);
     ensureDefault("uniform_logo",             FALSE_STR);
     ensureDefault("switch_2_style",            TRUE_STR);
     ensureDefault("text_border",               TRUE_STR);
-    ensureDefault("frosted_glass",             FALSE_STR);
+    ensureDefault("frosted_glass",             TRUE_STR);
     ensureDefault("glass_use_background_color", TRUE_STR);
     ensureDefault("dynamic_tables",            TRUE_STR);
     ensureDefault("selection_bg",             TRUE_STR);
@@ -9382,23 +9512,23 @@ void initializeSettingsAndDirectories() {
     ensureDefault("swipe_to_open",            TRUE_STR);
     ensureDefault("stick_navigation",          TRUE_STR);
     ensureDefault("opaque_screenshots",       TRUE_STR);
-    ensureDefault("silence_notifications",    FALSE_STR);
+    ensureDefault("silence_notifications",    TRUE_STR);
     ensureDefault("notifications",            TRUE_STR);
     ensureDefault("notifications_hotkey",     TRUE_STR);
     ensureDefault("max_notifications",        "8");
     ensureDefault("hold_duration",            "2000");
     ensureDefault("master_volume_mode",       "both");
     ensureDefault("hide_clock",               FALSE_STR);
-    ensureDefault("hide_battery",             TRUE_STR);
+    ensureDefault("hide_battery",             FALSE_STR);
     ensureDefault("hide_pcb_temp",            TRUE_STR);
-    ensureDefault("hide_soc_temp",            TRUE_STR);
-    ensureDefault("dynamic_widget_border",    FALSE_STR);
+    ensureDefault("hide_soc_temp",            FALSE_STR);
+    ensureDefault("dynamic_widget_border",    TRUE_STR);
     ensureDefault("dynamic_widget_colors",    TRUE_STR);
     ensureDefault("hide_widget_backdrop",     FALSE_STR);
     ensureDefault("center_widget_alignment",  TRUE_STR);
     ensureDefault("extended_widget_backdrop", TRUE_STR); // inverted: true = extended backdrop off
     ensureDefault("datetime_format",          DEFAULT_DT_FORMAT);
-    ensureDefault(DEFAULT_LANG_STR.c_str(),   "en");
+    ensureDefault(DEFAULT_LANG_STR.c_str(),   "ko");
 
     // [memory] custom_overlay_memory_MB: the 5th "Overlay Memory" option in Settings
     // (12 MB and up; 4 / 6 / 8 / 10 MB are always listed). Nothing is written by
@@ -9436,18 +9566,18 @@ void initializeSettingsAndDirectories() {
     setDefaultValue("single_page",            FALSE_STR, useSinglePage);
     setDefaultValue("inline_packages",        FALSE_STR, useInlinePackages);
     setDefaultValue("root_package_first",     FALSE_STR, useRootPackageFirst);
-    setDefaultValue("hide_hidden",            FALSE_STR, hideHidden);  // also set by parseOverlaySettings
+    setDefaultValue("hide_hidden",            TRUE_STR,  hideHidden);  // also set by parseOverlaySettings
     setDefaultValue("hide_delete",            FALSE_STR, hideDelete);
     if (requiresLNY2)
         setDefaultValue("hide_unsupported",   FALSE_STR, hideUnsupported);
-    setDefaultValue("clean_version_labels",   FALSE_STR, cleanVersionLabels);
+    setDefaultValue("clean_version_labels",   TRUE_STR, cleanVersionLabels);
     setDefaultValue("hide_overlay_versions",  FALSE_STR, hideOverlayVersions);
-    setDefaultValue("hide_package_versions",  FALSE_STR, hidePackageVersions);
+    setDefaultValue("hide_package_versions",  TRUE_STR, hidePackageVersions);
     setDefaultValue("libultrahand_titles",    FALSE_STR, useLibultrahandTitles);
     setDefaultValue("libultrahand_versions",  TRUE_STR,  useLibultrahandVersions);
     setDefaultValue("package_titles",         FALSE_STR, usePackageTitles);
     setDefaultValue("package_versions",       TRUE_STR,  usePackageVersions);
-    setDefaultValue("in_package_titles",      FALSE_STR, useInPackageTitles);
+    setDefaultValue("in_package_titles",      TRUE_STR, useInPackageTitles);
     setDefaultValue("page_swap",              FALSE_STR, usePageSwap);        // also set by parseOverlaySettings
     //setDefaultValue("page_recall",            TRUE_STR,  usePageRecall);
     //setDefaultValue("launch_recall",          TRUE_STR,  useLaunchRecall);
@@ -9469,12 +9599,12 @@ void initializeSettingsAndDirectories() {
     if (needsUpdate)
         saveIniFileData(ULTRAHAND_CONFIG_INI_PATH, iniData);
 
-    // Sync combo and set initial menu page (run once)
+    // Check the Ultrahand combo and set the initial menu page (run once)
     bool skippedReparse = false;
     // The Ultrahand combo as on disk now (iniData was just read, and saved if defaults were added).
     const auto comboIt = sec.find(KEY_COMBO_STR);
     const std::string ultrahandCombo = (comboIt != sec.end()) ? comboIt->second : std::string();
-    updateMenuCombos = copyTeslaKeyComboToUltrahand(!sameAsParsed || needsUpdate, &skippedReparse, &ultrahandCombo);
+    updateMenuCombos = checkUltrahandKeyCombo(!sameAsParsed || needsUpdate, &skippedReparse, &ultrahandCombo);
     if (skippedReparse) {
         hideHidden = parsedHideHidden;
         usePageSwap = parsedPageSwap;
@@ -9779,7 +9909,7 @@ public:
             }
         }
         if (firstBoot && tsl::notification && useStartupNotification) {
-            tsl::notification->showNow("  "+ ((!reloadingBoot) ? ULTRAHAND_HAS_STARTED : ULTRAHAND_HAS_RESTARTED));
+            tsl::notification->showNow(((!reloadingBoot) ? ULTRAHAND_HAS_STARTED : ULTRAHAND_HAS_RESTARTED));
         }
 
         // Default behavior - load main menu

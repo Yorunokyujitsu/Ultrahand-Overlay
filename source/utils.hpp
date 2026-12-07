@@ -96,7 +96,6 @@ std::string packageRootLayerColor;
  * - `ULTRAHAND_CONFIG_INI_PATH`: The full path to the Ultrahand settings configuration file.
  * - `PACKAGE_PATH`: The base directory for packages ("sdmc:/switch/.packages/").
  * - `OVERLAY_PATH`: The base directory for overlays ("sdmc:/switch/.overlays/").
- * - `TESLA_CONFIG_INI_PATH`: The full path to the Tesla settings configuration file.
  *
  * These paths are used within the Ultrahand-Overlay project to manage configuration files
  * and directories.
@@ -1023,45 +1022,25 @@ static std::string resolveWildcardFromKnownPath(
 
 
 /**
- * @brief Synchronize Tesla and Ultrahand key combos.
+ * @brief Check the Ultrahand key combo and refresh settings if needed.
  *
- * This function synchronizes key combos between Tesla and Ultrahand settings.
- * - If Tesla has a combo and Ultrahand doesn't: copy Tesla → Ultrahand
- * - If Ultrahand has a combo and Tesla doesn't or differs: copy Ultrahand → Tesla
- * - If neither has a combo: do nothing
- * 
- * @return true if neither config has a combo, false otherwise
+ * @return true if no Ultrahand key combo is configured, false otherwise.
  */
-// settingsStale: false when the caller has confirmed config.ini's [ultrahand] section is
-// exactly what the last parseOverlaySettings() applied and nothing was written to it since;
-// the closing re-parse is then skipped unless this function itself writes the Ultrahand
-// combo. *skippedReparse (optional) tells the caller when that happened.
-// knownUltrahandCombo (optional): the caller's just-read [ultrahand] key_combo, saving
-// another read of config.ini. A missing file reads as "".
-bool copyTeslaKeyComboToUltrahand(bool settingsStale = true, bool* skippedReparse = nullptr,
-                                  const std::string* knownUltrahandCombo = nullptr) {
+// settingsStale: false when config.ini's [ultrahand] section matches the last
+// parseOverlaySettings() and has not changed; the re-parse is then skipped.
+// skippedReparse (optional): tells the caller whether the re-parse was skipped.
+// knownUltrahandCombo (optional): the caller's just-read [ultrahand] key_combo,
+// saving another read of config.ini. A missing file reads as "".
+bool checkUltrahandKeyCombo(bool settingsStale = true, bool* skippedReparse = nullptr,
+                            const std::string* knownUltrahandCombo = nullptr) {
     if (skippedReparse) *skippedReparse = false;
-    // Check for Tesla key combo
-    const std::string teslaKeyCombo = parseValueFromIniSection(TESLA_CONFIG_INI_PATH, TESLA_STR, KEY_COMBO_STR);
-    const bool hasTeslaKeyCombo = !teslaKeyCombo.empty();
     
     // Check for Ultrahand key combo
     const std::string ultrahandKeyCombo = knownUltrahandCombo ? *knownUltrahandCombo :
         parseValueFromIniSection(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, KEY_COMBO_STR);
-    const bool hasUltrahandKeyCombo = !ultrahandKeyCombo.empty();
     
-    // Apply sync logic
-    if (hasTeslaKeyCombo && !hasUltrahandKeyCombo) {
-        // Tesla has combo, Ultrahand doesn't → copy Tesla to Ultrahand
-        setIniFileValue(ULTRAHAND_CONFIG_INI_PATH, ULTRAHAND_PROJECT_NAME, KEY_COMBO_STR, teslaKeyCombo);
-        settingsStale = true;   // the [ultrahand] section just changed
-    } else if (hasUltrahandKeyCombo && (!hasTeslaKeyCombo || teslaKeyCombo != ultrahandKeyCombo)) {
-        // Ultrahand has combo and (Tesla doesn't OR they differ) → copy Ultrahand to Tesla
-        setIniFileValue(TESLA_CONFIG_INI_PATH, TESLA_STR, KEY_COMBO_STR, ultrahandKeyCombo);
-    }
-    
-    // Return true if neither has a combo
-    if (!hasTeslaKeyCombo && !hasUltrahandKeyCombo) {
+    // Return true if Ultrahand has no combo
+    if (ultrahandKeyCombo.empty()) {
         return true;
     }
     
@@ -1326,6 +1305,89 @@ void addGap(tsl::elm::List* list, s32 gapHeight) {
 }
 
 
+
+struct TableColorSpan {
+    size_t start, end;
+    std::string color;
+};
+using TableColorSpans = std::vector<TableColorSpan>;
+
+static bool isTableColorTag(const std::string& tag) {
+    if (tag == "text" || tag == "info" || tag == "header" || tag == "section" ||
+        tag == "warning" || tag == "on_value" || tag == "off_value" ||
+        tag == "healthy_ram" || tag == "neutral_ram" || tag == "bad_ram") return true;
+    return tag.size() == 7 && tag[0] == '#' &&
+        tag.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
+}
+
+// Only matched, supported tags are interpreted. Unknown/unclosed tags remain text.
+static std::string parseTableColors(const std::string& text, TableColorSpans& spans) {
+    if (text.find('<') == std::string::npos) return text;
+    std::string plain;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        const size_t open = text.find('<', pos);
+        if (open == std::string::npos) { plain += text.substr(pos); break; }
+        plain += text.substr(pos, open - pos);
+        const size_t end = text.find('>', open + 1);
+        if (end == std::string::npos) { plain += text.substr(open); break; }
+        const std::string tag = text.substr(open + 1, end - open - 1);
+        const std::string close = "</" + tag + ">";
+        const size_t stop = isTableColorTag(tag) ? text.find(close, end + 1) : std::string::npos;
+        if (stop == std::string::npos) {
+            plain += text.substr(open, end - open + 1);
+            pos = end + 1;
+            continue;
+        }
+        const size_t start = plain.size();
+        plain += text.substr(end + 1, stop - end - 1);
+        if (plain.size() > start) spans.push_back({start, plain.size(), tag});
+        pos = stop + close.size();
+    }
+    return plain;
+}
+
+// Map the original byte ranges onto wrapped lines. Wrapping may insert an
+// indent/hyphen or collapse whitespace; neither is part of the source text.
+static TableColorSpans mapTableColors(const std::string& plain, const std::string& line,
+                                     const TableColorSpans& spans, size_t& cursor,
+                                     bool useIndent) {
+    TableColorSpans result;
+    if (spans.empty()) return result;
+    size_t start = 0;
+    if (useIndent) {
+        const size_t first = line.find_first_not_of(' ');
+        if (first != std::string::npos && line.compare(first, sizeof("└ ")-1, "└ ") == 0 &&
+            plain.compare(cursor, sizeof("└ ")-1, "└ ") != 0)
+            start = first + sizeof("└ ")-1;
+    }
+    for (size_t i = start; i < line.size();) {
+        size_t len = 1;
+        while (i + len < line.size() && (static_cast<unsigned char>(line[i+len]) & 0xC0) == 0x80) ++len;
+        while (cursor < plain.size() && (plain[cursor] == '\n' || plain[cursor] == '\r' ||
+               plain.compare(cursor, 2, "\\n") == 0))
+            cursor += plain.compare(cursor, 2, "\\n") == 0 ? 2 : 1;
+        if (plain.compare(cursor, len, line, i, len) != 0) {
+            size_t next = cursor;
+            while (next < plain.size() && (plain[next] == ' ' || plain[next] == '\t')) ++next;
+            if (plain.compare(next, len, line, i, len) == 0) cursor = next;
+        }
+        if (plain.compare(cursor, len, line, i, len) == 0) {
+            for (const auto& span : spans) {
+                if (cursor >= span.start && cursor < span.end) {
+                    if (!result.empty() && result.back().end == i && result.back().color == span.color)
+                        result.back().end += len;
+                    else result.push_back({i, i+len, span.color});
+                    break;
+                }
+            }
+            cursor += len;
+        }
+        i += len;
+    }
+    return result;
+}
+
 // ─── Helper: flatten + placeholder + wrap & expand ─────────────────────────────
 static bool buildTableDrawerLines(
     const std::vector<std::vector<std::string>>& tableData,
@@ -1341,7 +1403,9 @@ static bool buildTableDrawerLines(
     std::vector<std::string>&                    outSection,
     std::vector<std::string>&                    outInfo,
     std::vector<s32>&                            outY,
-    std::vector<int>&                            outX
+    std::vector<int>&                            outX,
+    std::vector<TableColorSpans>&                outSectionColors,
+    std::vector<TableColorSpans>&                outInfoColors
 ) {
     static constexpr size_t lineHeight = 16;
     static constexpr size_t fontSize = 16;
@@ -1353,6 +1417,8 @@ static bool buildTableDrawerLines(
     outInfo.clear();
     outY.clear();
     outX.clear();
+    outSectionColors.clear();
+    outInfoColors.clear();
 
     size_t curY = startGap;
     bool anyReplacementsMade = false;
@@ -1376,12 +1442,18 @@ static bool buildTableDrawerLines(
             const std::string& infoTextRaw = (i < infos.size()) ? infos[i] : "";
             infoText = (infoTextRaw.find(NULL_STR) != std::string::npos) ? UNAVAILABLE_SELECTION : infoTextRaw;
 
+            TableColorSpans sectionColors, infoColors;
+            const std::string plainSection = parseTableColors(baseText, sectionColors);
+            const bool centeredSection = alignment == "section_center" && infoText.empty();
+            const std::string plainInfo = parseTableColors(infoText, infoColors);
+            size_t sectionCursor = 0, infoCursor = 0;
+
             wrappedLines = tsl::wrapText(
-                baseText,
+                plainSection,
                 xMax - 8,
                 wrappingMode,
-                useWrappedTextIndent,
-                indent, indentWidth,
+                useWrappedTextIndent && !centeredSection,
+                centeredSection ? "" : indent, centeredSection ? 0.0f : indentWidth,
                 fontSize
             );
 
@@ -1393,7 +1465,7 @@ static bool buildTableDrawerLines(
             // passing a non-zero indentWidth can affect effective line width inside
             // wrapText even when useIndent=false, causing uneven line breaks).
             wrappedInfoLines = tsl::wrapText(
-                infoText,
+                plainInfo,
                 static_cast<float>(xMax) + 4.0f - static_cast<float>(columnOffset),
                 wrappingMode,
                 false,
@@ -1409,6 +1481,8 @@ static bool buildTableDrawerLines(
 
                 outSection.push_back(secLine);
                 outInfo.push_back(infoLine);
+                outSectionColors.push_back(mapTableColors(plainSection, secLine, sectionColors, sectionCursor, useWrappedTextIndent && !centeredSection));
+                outInfoColors.push_back(mapTableColors(plainInfo, infoLine, infoColors, infoCursor, false));
 
                 lineInfoWidth = tsl::gfx::calculateStringWidth(infoLine, fontSize, false);
 
@@ -1572,6 +1646,32 @@ static tsl::Color getRawColor(const std::string& c, tsl::Color defaultColor) {
 }
 
 
+
+static void drawTableColorLine(tsl::gfx::Renderer* renderer, const std::string& line,
+                               const TableColorSpans& spans, s32 x, s32 y,
+                               tsl::Color base, tsl::Color special, bool highlight = false) {
+    if (spans.empty()) {
+        if (highlight) renderer->drawStringWithHighlight(line, false, x, y, 16, base, special);
+        else renderer->drawStringWithColoredSections(line, false, tsl::s_dividerSpecialChars, x, y, 16, base, special);
+        return;
+    }
+    size_t pos = 0;
+    auto drawPart = [&](size_t end, tsl::Color color, bool explicitColor) {
+        if (end <= pos) return;
+        const auto part = line.substr(pos, end-pos);
+        if (explicitColor) renderer->drawString(part, false, x, y, 16, color);
+        else if (highlight) renderer->drawStringWithHighlight(part, false, x, y, 16, color, special);
+        else renderer->drawStringWithColoredSections(part, false, tsl::s_dividerSpecialChars, x, y, 16, color, special);
+        x += renderer->getTextDimensions(part, false, 16).first;
+        pos = end;
+    };
+    for (const auto& span : spans) {
+        drawPart(span.start, base, false);
+        drawPart(span.end, span.color == "section" ? tsl::sectionTextColor : getRawColor(span.color, base), true);
+    }
+    drawPart(line.size(), base, false);
+}
+
 void drawTable(
     tsl::elm::List*      list,
     const std::vector<std::vector<std::string>>& tableData,
@@ -1597,6 +1697,7 @@ void drawTable(
 ) {
     // Prebuild initial buffers
     std::vector<std::string> cacheExpSec, cacheExpInfo;
+    std::vector<TableColorSpans> cacheSecColors, cacheInfoColors;
     std::vector<s32>         cacheYOff;
     std::vector<s32>         cacheXOff;
 
@@ -1604,7 +1705,7 @@ void drawTable(
         tableData, sectionLines, infoLines, packagePath,
         columnOffset, startGap, newlineGap,
         wrappingMode, alignment, useWrappedTextIndent,
-        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff
+        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff, cacheSecColors, cacheInfoColors
     ) && isPolling;
 
     // Resolve colors once outside the render loop
@@ -1638,7 +1739,9 @@ void drawTable(
          cacheExpSec  = std::move(cacheExpSec),
          cacheExpInfo = std::move(cacheExpInfo),
          cacheYOff    = std::move(cacheYOff),
-         cacheXOff    = std::move(cacheXOff)]
+         cacheXOff    = std::move(cacheXOff),
+         cacheSecColors = std::move(cacheSecColors),
+         cacheInfoColors = std::move(cacheInfoColors)]
         (tsl::gfx::Renderer* renderer, s32 x, s32 y, s32 w, s32 h) mutable {
 
             if (usingPlaceholders) {
@@ -1649,7 +1752,7 @@ void drawTable(
                         tableData, sectionLines, infoLines, packagePath,
                         columnOffset, startGap, newlineGap,
                         wrappingMode, alignment, useWrappedTextIndent,
-                        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff
+                        cacheExpSec, cacheExpInfo, cacheYOff, cacheXOff, cacheSecColors, cacheInfoColors
                     );
                     lastUpdateNS = currentNS;
                 }
@@ -1710,14 +1813,23 @@ void drawTable(
                 for (size_t i = firstVis; i < count; ++i) {
                     const s32 yPos = y + cacheYOff[i];
                     if (yPos >= kClipBottom) break;
-                    renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
+                    const s32 sectionX = (!useHeaderIndent && alignment == "section_center" && cacheExpInfo[i].empty())
+                        ? x + (w - static_cast<s32>(renderer->getTextDimensions(cacheExpSec[i], false, 16).first)) / 2
+                        : baseX;
+                    if (cacheSecColors[i].empty())
+                        renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, sectionX, yPos, 16, secColor, dividerColor);
+                    else
+                        drawTableColorLine(renderer, cacheExpSec[i], cacheSecColors[i], sectionX, yPos, secColor, dividerColor);
                     // When useHeaderIndent, right-align the info value to the same
                     // anchor as CategoryHeader::draw (getX()+2+getWidth()-valueWidth-5).
                     // Lambda x=getX()+4, w=getWidth()+4, so that anchor is x+w-valueWidth-11.
                     const s32 infoX = useHeaderIndent
                         ? (x + w - renderer->getTextDimensions(cacheExpInfo[i], false, 16).first - 11)
                         : (x + cacheXOff[i]);
-                    renderer->drawStringWithColoredSections(cacheExpInfo[i], false, tsl::s_dividerSpecialChars, infoX, yPos, 16, infoColor, dividerColor);
+                    if (cacheInfoColors[i].empty())
+                        renderer->drawStringWithColoredSections(cacheExpInfo[i], false, tsl::s_dividerSpecialChars, infoX, yPos, 16, infoColor, dividerColor);
+                    else
+                        drawTableColorLine(renderer, cacheExpInfo[i], cacheInfoColors[i], infoX, yPos, infoColor, dividerColor);
                 }
             } else {
                 // Different colors path
@@ -1726,17 +1838,23 @@ void drawTable(
                 for (size_t i = firstVis; i < count; ++i) {
                     const s32 yPos = y + cacheYOff[i];
                     if (yPos >= kClipBottom) break;
-                    renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, baseX, yPos, 16, secColor, dividerColor);
+                    const s32 sectionX = (!useHeaderIndent && alignment == "section_center" && cacheExpInfo[i].empty())
+                        ? x + (w - static_cast<s32>(renderer->getTextDimensions(cacheExpSec[i], false, 16).first)) / 2
+                        : baseX;
+                    if (cacheSecColors[i].empty())
+                        renderer->drawStringWithColoredSections(cacheExpSec[i], false, tsl::s_dividerSpecialChars, sectionX, yPos, 16, secColor, dividerColor);
+                    else
+                        drawTableColorLine(renderer, cacheExpSec[i], cacheSecColors[i], sectionX, yPos, secColor, dividerColor);
                     // When useHeaderIndent, right-align the info value to the same
                     // anchor as CategoryHeader::draw (getX()+2+getWidth()-valueWidth-5).
                     // Lambda x=getX()+4, w=getWidth()+4, so that anchor is x+w-valueWidth-11.
                     const s32 infoX = useHeaderIndent
                         ? (x + w - renderer->getTextDimensions(cacheExpInfo[i], false, 16).first - 11)
                         : (x + cacheXOff[i]);
-                    renderer->drawStringWithHighlight(
-                        cacheExpInfo[i], false, infoX, yPos, 16,
-                        infoColor, hiliteColor
-                    );
+                    if (cacheInfoColors[i].empty())
+                        renderer->drawStringWithHighlight(cacheExpInfo[i], false, infoX, yPos, 16, infoColor, hiliteColor);
+                    else
+                        drawTableColorLine(renderer, cacheExpInfo[i], cacheInfoColors[i], infoX, yPos, infoColor, hiliteColor, true);
                 }
             }
         },
@@ -1786,30 +1904,83 @@ void addTable(
 
 
 void addHelpInfo(tsl::elm::List* list) {
-    addHeader(list, USER_GUIDE);
+    auto* header = new tsl::elm::CategoryHeader(USER_GUIDE);
+    header->setValue(" " + KEYMAP_INFO, tsl::sectionTextColor);
+    list->addItem(header);
 
-    std::vector<std::string> sectionLines = {
-        SETTINGS_MENU,
-        SCRIPT_OVERLAY,
-        STAR_FAVORITE,
-        APP_SETTINGS
+    const std::vector<std::string> labels = {
+        "- " + KEY_MOVE + " :", "- " + SETTINGS + " :", "- " + KEY_SELECT + " :",
+        "- " + KEY_MENU + " :", "- " + STAR_FAVORITE + " :", "- " + CANCEL + " :"
+    };
+    const std::vector<std::string> icons = {
+        " │    ", "", "", "", "", ""
     };
 
-    std::vector<std::string> infoLines = {
-        "\uE0B5 (" + ON_MAIN_MENU + ")",
-        "\uE0B6 (" + ON_A_COMMAND + ")",
-        "\uE0E2 (" + ON_OVERLAY_PACKAGE + ")",
-        "\uE0E3 (" + ON_OVERLAY_PACKAGE + ")"
-    };
+    list->addItem(new tsl::elm::TableDrawer(
+        [labels, icons, cachedWidth = s32(-1), fontSize = u32(16),
+         iconX = std::vector<s32>(6), rightX = s32(0), sectionX = s32(0)]
+        (tsl::gfx::Renderer* renderer, s32 x, s32 y, s32 w, s32 h) mutable {
+            constexpr s32 leftX = 13;
+            constexpr s32 iconGap = 8;
+            constexpr s32 columnGap = 12;
+            constexpr s32 maxColumnGap = 40;
+            const s32 rightEdge = std::min<s32>(w - 11, static_cast<s32>(tsl::cfg::FramebufferWidth) - 90);
 
-    size_t maxInfoWidth = 0;
-    for (const auto& s : infoLines)
-        maxInfoWidth = std::max(maxInfoWidth, static_cast<size_t>(tsl::gfx::calculateStringWidth(s, 16, false)));
+            if (cachedWidth != rightEdge) {
+                cachedWidth = rightEdge;
+                // Use the same glyph metrics as the actual renderer.
+                for (fontSize = 16; ; --fontSize) {
+                    s32 labelW[6], iconW[6];
+                    for (size_t i = 0; i < 6; ++i) {
+                        labelW[i] = renderer->getTextDimensions(labels[i], false, fontSize).first;
+                        iconW[i] = renderer->getTextDimensions(icons[i], false, fontSize).first;
+                    }
+                    const s32 rightLabelW = std::max({labelW[3], labelW[4], labelW[5]});
+                    const s32 rightIconW = std::max({iconW[3], iconW[4], iconW[5]});
+                    rightX = rightEdge - rightLabelW - iconGap - rightIconW;
+                    iconX[3] = iconX[4] = iconX[5] = rightX + rightLabelW + iconGap;
 
-    std::vector<std::vector<std::string>> dummyTableData;
-    drawTable(list, dummyTableData, sectionLines, infoLines,
-        static_cast<size_t>(tsl::cfg::FramebufferWidth) - 90 - maxInfoWidth,
-        20, 9+2, 4);
+                    const s32 pairX = leftX + std::max(labelW[1], labelW[2]) + iconGap;
+                    const s32 commonX = std::max(pairX, leftX + labelW[0] + iconGap);
+                    const s32 leftLimit = rightX - columnGap;
+                    const bool alignAll = commonX + std::max({iconW[0], iconW[1], iconW[2]}) <= leftLimit;
+                    iconX[0] = alignAll ? commonX : leftX + labelW[0] + iconGap;
+                    iconX[1] = iconX[2] = alignAll ? commonX : pairX;
+
+                    const bool fits = iconX[0] + iconW[0] <= leftLimit &&
+                                      iconX[1] + iconW[1] <= leftLimit &&
+                                      iconX[2] + iconW[2] <= leftLimit;
+                    // Keep the normal 16px size whenever possible; shrink only
+                    // if even independent placement of the move row cannot fit.
+                    if (fits || fontSize <= 8) {
+                        // Balance the remaining space between both margins and
+                        // the column gap without losing the icon alignment.
+                        const s32 leftEnd = std::max({iconX[0] + iconW[0],
+                                                     iconX[1] + iconW[1],
+                                                     iconX[2] + iconW[2]});
+                        const s32 rightWidth = rightLabelW + iconGap + rightIconW;
+                        const s32 freeSpace = std::max<s32>(0, rightEdge - leftEnd - rightWidth);
+                        const s32 gap = std::min(freeSpace,
+                            std::clamp<s32>(freeSpace / 3, columnGap, maxColumnGap));
+                        const s32 offset = (freeSpace - gap) / 2;
+                        sectionX = leftX + offset;
+                        for (size_t i = 0; i < 3; ++i)
+                            iconX[i] += offset;
+                        rightX = leftEnd + offset + gap;
+                        iconX[3] = iconX[4] = iconX[5] = rightX + rightLabelW + iconGap;
+                        break;
+                    }
+                }
+            }
+
+            for (size_t i = 0; i < 6; ++i) {
+                const s32 rowY = y + 20 + static_cast<s32>(i % 3) * 20;
+                renderer->drawStringWithColoredSections(labels[i], false, tsl::s_dividerSpecialChars,
+                    x + (i < 3 ? sectionX : rightX), rowY, fontSize, tsl::infoTextColor, tsl::textSeparatorColor);
+                renderer->drawStringWithColoredSections(icons[i], false, tsl::s_dividerSpecialChars,
+                    x + iconX[i], rowY, fontSize, tsl::infoTextColor, tsl::textSeparatorColor);
+            }
+        }, false, 9+2, true), 16 * 3 + 4 * 2 + 9+2);
 }
 
 
@@ -4345,14 +4516,14 @@ void handleMakeDirCommand(const std::vector<std::string>& cmd, const std::string
     }
 }
 
-// If destPath exactly matches a PROTECTED_FILES entry, redirects it to destPath + ".ultra"
+// If destPath exactly matches a PROTECTED_FILES entry, redirects it to destPath + ".update"
 // BEFORE the operation so the live file is never touched.
 // For directory destinations (unzip, dir copy), renames any protected file that landed
 // at its exact path after the operation.
 static inline void redirectIfProtected(std::string& destPath) {
     for (const std::string& file : PROTECTED_FILES) {
         if (destPath == file) {
-            destPath += ".ultra";
+            destPath += ".update";
             return;
         }
     }
@@ -4362,7 +4533,7 @@ static inline void stageProtectedFromDir(const std::string& destPath) {
     if (destPath.empty() || destPath.back() != '/') return;
     for (const std::string& file : PROTECTED_FILES) {
         if (file.compare(0, destPath.size(), destPath) == 0 && isFile(file)) {
-            rename(file.c_str(), (file + ".ultra").c_str());
+            rename(file.c_str(), (file + ".update").c_str());
         }
     }
 }
@@ -5789,18 +5960,14 @@ void processCommand(const std::vector<std::string>& cmd, const std::string& pack
 
                 bool launchUpdaterPayload = false;
                 for (const std::string& file : PROTECTED_FILES) {
-                    if (isFile(file + ".ultra")) {
+                    if (isFile(file + ".update")) {
                         launchUpdaterPayload = true;
                         break;
                     }
                 }
                 
                 if (launchUpdaterPayload) {
-                    const std::string rebootOption = PAYLOADS_PATH + "ultrahand_updater.bin";
-                    if (!isFile(rebootOption)) {
-                        downloadFile(UPDATER_PAYLOAD_URL, PAYLOADS_PATH, false, true);
-                        downloadPercentage.store(-1, std::memory_order_release);
-                    }
+                    const std::string rebootOption = "bootloader/sys/module";
                     if (isFile(rebootOption)) {
                         rebootToPayloadFile(rebootOption, true);
                     } else {
